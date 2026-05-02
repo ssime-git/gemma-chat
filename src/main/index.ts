@@ -7,7 +7,6 @@ import {
   installMLX,
   startServer,
   stopServer,
-  hasModel,
   chatStream,
   listLocalModels,
   type MLXChatMessage
@@ -33,7 +32,7 @@ import {
   workspaceDir,
   wsWriteFile
 } from './workspace'
-import type { ChatRequest, StreamChunk, ToolCall } from '../shared/types'
+import type { ChatRequest, StreamChunk, ToolCall, ModelInfo } from '../shared/types'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -84,7 +83,6 @@ function send(channel: string, payload: unknown): void {
 
 let mlxPython: string | null = null
 let currentBackend: Backend | null = null
-let currentModelBackend: 'mlx' | 'ollama' = 'mlx'
 
 const backends = createBackends()
 const modelBackends = new Map<string, 'mlx' | 'ollama'>()
@@ -131,14 +129,6 @@ async function ensureMLXRunning(model: string): Promise<string> {
   return pythonToUse
 }
 
-async function probeBackends(): Promise<{ ollama: boolean; mlx: boolean }> {
-  const [ollama, mlx] = await Promise.all([
-    backends.ollama.isAvailable().catch(() => false),
-    backends.mlx.isAvailable().catch(() => false)
-  ])
-  return { ollama, mlx }
-}
-
 async function handleSetup(model: string): Promise<void> {
   try {
     send('setup:status', { stage: 'checking', message: 'Checking system…' })
@@ -152,7 +142,6 @@ async function handleSetup(model: string): Promise<void> {
         throw new Error('Ollama is not running. Start it with: ollama serve')
       }
       currentBackend = backends.ollama
-      currentModelBackend = 'ollama'
       modelBackends.set(model, 'ollama')
       send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
       return
@@ -161,7 +150,6 @@ async function handleSetup(model: string): Promise<void> {
     // MLX path — existing logic
     await ensureMLXRunning(model)
     currentBackend = backends.mlx
-    currentModelBackend = 'mlx'
     modelBackends.set(model, 'mlx')
     send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
   } catch (e) {
@@ -539,7 +527,6 @@ app.whenReady().then(async () => {
         // Stop MLX server if it was running
         await stopServer()
         currentBackend = backends.ollama
-        currentModelBackend = 'ollama'
         modelBackends.set(model, 'ollama')
       } else {
         await stopServer()
@@ -554,7 +541,6 @@ app.whenReady().then(async () => {
           })
         })
         currentBackend = backends.mlx
-        currentModelBackend = 'mlx'
         modelBackends.set(model, 'mlx')
       }
       send('setup:status', { stage: 'ready', message: 'Ready to chat.' })

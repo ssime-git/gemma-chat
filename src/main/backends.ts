@@ -54,7 +54,10 @@ class OllamaBackend implements Backend {
 
 class MLXBackend implements Backend {
   type = 'mlx' as const
-  baseUrl = MLX_URL
+
+  get baseUrl(): string {
+    return MLX_URL
+  }
 
   async isAvailable(): Promise<boolean> {
     try {

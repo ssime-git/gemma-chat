@@ -2,10 +2,13 @@ import { app } from 'electron'
 import { spawn, ChildProcess, spawnSync } from 'child_process'
 import { join } from 'path'
 import { existsSync, rmSync } from 'fs'
+import { createServer } from 'net'
 
-const MLX_PORT = 11435
-const MLX_HOST = `127.0.0.1:${MLX_PORT}`
-const MLX_URL = `http://${MLX_HOST}`
+const MLX_HOST = '127.0.0.1'
+const PREFERRED_MLX_PORT = 11435
+const FALLBACK_MLX_PORTS = Array.from({ length: 11 }, (_, i) => PREFERRED_MLX_PORT + i)
+
+export let MLX_URL = `http://${MLX_HOST}:${PREFERRED_MLX_PORT}`
 
 let serverProc: ChildProcess | null = null
 let currentModel: string | null = null
@@ -29,6 +32,40 @@ function venvPython(): string {
 
 function modelsDir(): string {
   return join(dataDir(), 'models')
+}
+
+// ---------------------------------------------------------------------------
+// Port selection
+// ---------------------------------------------------------------------------
+
+function canBind(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = createServer()
+    server.once('error', () => resolve(false))
+    server.once('listening', () => {
+      server.close(() => resolve(true))
+    })
+    server.listen(port, MLX_HOST)
+  })
+}
+
+async function choosePort(): Promise<number> {
+  for (const port of FALLBACK_MLX_PORTS) {
+    if (await canBind(port)) return port
+  }
+
+  return new Promise((resolve, reject) => {
+    const server = createServer()
+    server.once('error', reject)
+    server.once('listening', () => {
+      const address = server.address()
+      server.close(() => {
+        if (address && typeof address === 'object') resolve(address.port)
+        else reject(new Error('Could not select a free MLX server port'))
+      })
+    })
+    server.listen(0, MLX_HOST)
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -276,6 +313,9 @@ export async function startServer(
   // Kill existing server if running with different model
   stopServer()
 
+  const port = await choosePort()
+  MLX_URL = `http://${MLX_HOST}:${port}`
+
   const env = {
     ...process.env,
     // HuggingFace cache dir — keep models in our app data
@@ -288,11 +328,11 @@ export async function startServer(
   let earlyExit: { code: number | null; stderr: string } | null = null
   let stderrBuf = ''
 
-  console.log(`[mlx] Starting server: ${python} -m mlx_lm.server --model ${model} --port ${MLX_PORT}`)
+  console.log(`[mlx] Starting server: ${python} -m mlx_lm.server --model ${model} --port ${port}`)
 
   serverProc = spawn(
     python,
-    ['-m', 'mlx_lm.server', '--model', model, '--port', String(MLX_PORT)],
+    ['-m', 'mlx_lm.server', '--model', model, '--port', String(port)],
     {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -341,7 +381,7 @@ export async function startServer(
 
   // Wait for the server to become healthy.
   // First run downloads model weights from HuggingFace, so allow up to 10 min.
-  await waitForHealth(600_000, () => earlyExit)
+  await waitForHealth(MLX_URL, 600_000, () => earlyExit)
 }
 
 export function stopServer(): void {
@@ -350,6 +390,7 @@ export function stopServer(): void {
     serverProc.kill('SIGTERM')
     serverProc = null
     currentModel = null
+    MLX_URL = `http://${MLX_HOST}:${PREFERRED_MLX_PORT}`
   }
 }
 
@@ -358,6 +399,7 @@ export function stopServer(): void {
  * If the server process exits early, throw immediately.
  */
 async function waitForHealth(
+  baseUrl: string,
   timeoutMs: number,
   checkEarlyExit: () => { code: number | null; stderr: string } | null
 ): Promise<void> {
@@ -374,7 +416,7 @@ async function waitForHealth(
     }
 
     try {
-      const res = await fetch(`${MLX_URL}/v1/models`)
+      const res = await fetch(`${baseUrl}/v1/models`)
       if (res.ok) {
         console.log('[mlx] Server is healthy')
         return
@@ -518,4 +560,3 @@ async function* readSSE(stream: ReadableStream<Uint8Array>): AsyncGenerator<stri
   }
 }
 
-export { MLX_URL }

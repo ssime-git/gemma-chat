@@ -3,7 +3,7 @@ import { spawn, ChildProcess, spawnSync } from 'child_process'
 import { join } from 'path'
 import { existsSync, rmSync } from 'fs'
 
-const MLX_PORT = 11434
+const MLX_PORT = 11435
 const MLX_HOST = `127.0.0.1:${MLX_PORT}`
 const MLX_URL = `http://${MLX_HOST}`
 
@@ -391,9 +391,9 @@ async function waitForHealth(
 // Model management
 // ---------------------------------------------------------------------------
 
-export async function listLocalModels(): Promise<string[]> {
+export async function listLocalModels(baseUrl: string = MLX_URL): Promise<string[]> {
   try {
-    const res = await fetch(`${MLX_URL}/v1/models`)
+    const res = await fetch(`${baseUrl}/v1/models`)
     if (!res.ok) return []
     const data = (await res.json()) as { data?: Array<{ id: string }> }
     return (data.data ?? []).map((m) => m.id)
@@ -402,9 +402,9 @@ export async function listLocalModels(): Promise<string[]> {
   }
 }
 
-export async function hasModel(_name: string): Promise<boolean> {
+export async function hasModel(baseUrl: string = MLX_URL): Promise<boolean> {
   try {
-    const models = await listLocalModels()
+    const models = await listLocalModels(baseUrl)
     return models.length > 0
   } catch {
     return false
@@ -421,7 +421,7 @@ export interface MLXChatMessage {
   images?: string[]
 }
 
-export interface MLXChatOptions {
+export interface ChatStreamOptions {
   model: string
   messages: MLXChatMessage[]
   signal?: AbortSignal
@@ -429,9 +429,10 @@ export interface MLXChatOptions {
 }
 
 export async function* chatStream(
-  opts: MLXChatOptions
+  baseUrl: string,
+  opts: ChatStreamOptions
 ): AsyncGenerator<{ content?: string; done?: boolean }> {
-  const res = await fetch(`${MLX_URL}/v1/chat/completions`, {
+  const res = await fetch(`${baseUrl}/v1/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({

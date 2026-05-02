@@ -78,7 +78,7 @@ export type StreamChunk =
   | { type: 'error'; error: string }
 
 export interface ModelInfo {
-  /** HuggingFace repo ID — used internally for mlx_lm */
+  /** HuggingFace repo ID or Ollama tag — used internally */
   name: string
   /** Short, user-friendly display name */
   label: string
@@ -86,6 +86,7 @@ export interface ModelInfo {
   sizeBytes: number
   description: string
   recommended?: boolean
+  backend: 'mlx' | 'ollama'
 }
 
 export const AVAILABLE_MODELS: ModelInfo[] = [
@@ -94,7 +95,8 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
     label: 'Gemma 4 E2B',
     size: '1.5 GB',
     sizeBytes: 1_500_000_000,
-    description: 'Edge-sized. Fast & lightweight. Text + image + audio. Runs on 8GB+ Macs.'
+    description: 'Edge-sized. Fast & lightweight. Text + image + audio. Runs on 8GB+ Macs.',
+    backend: 'mlx'
   },
   {
     name: 'mlx-community/gemma-4-e4b-it-4bit',
@@ -102,21 +104,24 @@ export const AVAILABLE_MODELS: ModelInfo[] = [
     size: '3 GB',
     sizeBytes: 3_000_000_000,
     description: 'Best all-rounder. Text + image + audio. Runs on 8GB+ Macs.',
-    recommended: true
+    recommended: true,
+    backend: 'mlx'
   },
   {
     name: 'mlx-community/gemma-4-26b-a4b-it-4bit',
     label: 'Gemma 4 27B MoE',
     size: '16 GB',
     sizeBytes: 16_000_000_000,
-    description: 'Mixture-of-Experts (26B, 4B active). 16GB+ RAM recommended.'
+    description: 'Mixture-of-Experts (26B, 4B active). 16GB+ RAM recommended.',
+    backend: 'mlx'
   },
   {
     name: 'mlx-community/gemma-4-31b-it-4bit',
     label: 'Gemma 4 31B',
     size: '18 GB',
     sizeBytes: 18_000_000_000,
-    description: 'Frontier dense model. Best quality. 32GB+ RAM recommended.'
+    description: 'Frontier dense model. Best quality. 32GB+ RAM recommended.',
+    backend: 'mlx'
   }
 ]
 

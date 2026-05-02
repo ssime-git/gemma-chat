@@ -4,7 +4,8 @@ import type {
   SetupStatus,
   StreamChunk,
   WorkspaceInfo,
-  WorkspaceFile
+  WorkspaceFile,
+  ModelInfo
 } from '../shared/types'
 
 const api = {
@@ -21,6 +22,11 @@ const api = {
   },
 
   listLocalModels: (): Promise<string[]> => ipcRenderer.invoke('models:list-local'),
+
+  listAllModels: (): Promise<{
+    ollama: { available: boolean; models: ModelInfo[] }
+    mlx: { available: boolean; models: ModelInfo[] }
+  }> => ipcRenderer.invoke('models:list-all'),
 
   sendChat: async (req: ChatRequest, onChunk: (c: StreamChunk) => void): Promise<void> => {
     const { channel } = (await ipcRenderer.invoke('chat:send', req)) as { channel: string }

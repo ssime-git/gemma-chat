@@ -87,6 +87,7 @@ let currentBackend: Backend | null = null
 let currentModelBackend: 'mlx' | 'ollama' = 'mlx'
 
 const backends = createBackends()
+const modelBackends = new Map<string, 'mlx' | 'ollama'>()
 
 async function ensureMLXRunning(model: string): Promise<string> {
   let mlx = locateMLX()
@@ -152,6 +153,7 @@ async function handleSetup(model: string): Promise<void> {
       }
       currentBackend = backends.ollama
       currentModelBackend = 'ollama'
+      modelBackends.set(model, 'ollama')
       send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
       return
     }
@@ -160,6 +162,7 @@ async function handleSetup(model: string): Promise<void> {
     await ensureMLXRunning(model)
     currentBackend = backends.mlx
     currentModelBackend = 'mlx'
+    modelBackends.set(model, 'mlx')
     send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
   } catch (e) {
     send('setup:status', {
@@ -189,8 +192,7 @@ async function handleChat(req: ChatRequest, channel: string): Promise<void> {
   const emit = (chunk: StreamChunk): void => send(channel, chunk)
 
   // Determine backend and base URL
-  const modelInfo = AVAILABLE_MODELS.find((m) => m.name === req.model)
-  const backendType = modelInfo?.backend ?? 'mlx'
+  const backendType = modelBackends.get(req.model) ?? 'mlx'
   const baseUrl = backendType === 'ollama' ? backends.ollama.baseUrl : backends.mlx.baseUrl
 
   // For MLX models, ensure the server is running
@@ -538,6 +540,7 @@ app.whenReady().then(async () => {
         await stopServer()
         currentBackend = backends.ollama
         currentModelBackend = 'ollama'
+        modelBackends.set(model, 'ollama')
       } else {
         await stopServer()
         if (!mlxPython) {
@@ -552,6 +555,7 @@ app.whenReady().then(async () => {
         })
         currentBackend = backends.mlx
         currentModelBackend = 'mlx'
+        modelBackends.set(model, 'mlx')
       }
       send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
     } catch (e) {

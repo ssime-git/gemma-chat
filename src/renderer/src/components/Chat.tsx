@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AVAILABLE_MODELS, type AgentMode, type ChatMessage, type ToolCall, type StreamChunk } from '@shared/types'
+import { AVAILABLE_MODELS, type AgentMode, type ChatMessage, type ToolCall, type StreamChunk, type ModelInfo } from '@shared/types'
 import gemmaLogoUrl from '../assets/gemma-logo.png'
 import Composer from './Composer'
 import Message from './Message'
@@ -349,6 +349,16 @@ function Header({
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
   const pickerRef = useRef<HTMLDivElement>(null)
+  const [allModels, setAllModels] = useState<{
+    ollama: { available: boolean; models: ModelInfo[] }
+    mlx: { available: boolean; models: ModelInfo[] }
+  } | null>(null)
+
+  useEffect(() => {
+    if (pickerOpen) {
+      window.api.listAllModels().then(setAllModels).catch(console.error)
+    }
+  }, [pickerOpen])
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -387,41 +397,48 @@ function Header({
               <path d="M4 6l4 4 4-4" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
-          {pickerOpen && (
-            <div className="anim-fade-scale absolute right-0 top-full z-50 mt-1 w-64 rounded-xl border border-white/10 bg-[#1a1a1a] p-1.5 shadow-2xl backdrop-blur-xl">
+      {pickerOpen && (
+            <div className="anim-fade-scale absolute right-0 top-full z-50 mt-1 w-72 rounded-xl border border-white/10 bg-[#1a1a1a] p-1.5 shadow-2xl backdrop-blur-xl">
+              {/* Ollama section */}
               <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-ink-400">
-                Switch model
+                🦙 Ollama Models
               </div>
-              {AVAILABLE_MODELS.map((m) => (
-                <button
+              {allModels?.ollama.models.length === 0 ? (
+                <div className="px-2.5 py-2 text-[11px] text-ink-400">
+                  {allModels?.ollama.available
+                    ? 'No Ollama models found. Pull one with: ollama pull llama3'
+                    : 'Ollama not running — start it with: ollama serve'}
+                </div>
+              ) : (
+                allModels?.ollama.models.map((m) => (
+                  <ModelPickerItem
+                    key={m.name}
+                    model={m}
+                    isActive={m.name === model}
+                    onSelect={() => {
+                      setPickerOpen(false)
+                      if (m.name !== model) onSwitchModel(m.name)
+                    }}
+                  />
+                ))
+              )}
+
+              <div className="my-1 h-px bg-white/10" />
+
+              {/* MLX section */}
+              <div className="mb-1 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-ink-400">
+                🍎 MLX Models
+              </div>
+              {allModels?.mlx.models.map((m) => (
+                <ModelPickerItem
                   key={m.name}
-                  onClick={() => {
+                  model={m}
+                  isActive={m.name === model}
+                  onSelect={() => {
                     setPickerOpen(false)
                     if (m.name !== model) onSwitchModel(m.name)
                   }}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-all duration-150 ${
-                    m.name === model
-                      ? 'bg-white/[0.07] text-white'
-                      : 'text-ink-200 hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center gap-1.5 text-[12.5px] font-medium">
-                      {m.label}
-                      {m.recommended && (
-                        <span className="rounded-full bg-white/10 px-1.5 py-[1px] text-[9px] font-medium uppercase tracking-wider text-ink-200">
-                          rec
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-ink-400">{m.size}</div>
-                  </div>
-                  {m.name === model && (
-                    <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M3 8.5l3 3 7-7" strokeLinecap="round" strokeLinejoin="round" />
-                    </svg>
-                  )}
-                </button>
+                />
               ))}
             </div>
           )}
@@ -442,6 +459,49 @@ function Header({
         )}
       </div>
     </div>
+  )
+}
+
+function ModelPickerItem({
+  model,
+  isActive,
+  onSelect
+}: {
+  model: ModelInfo
+  isActive: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      onClick={onSelect}
+      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left transition-all duration-150 ${
+        isActive
+          ? 'bg-white/[0.07] text-white'
+          : 'text-ink-200 hover:bg-white/[0.04]'
+      }`}
+    >
+      <div>
+        <div className="flex items-center gap-1.5 text-[12.5px] font-medium">
+          {model.label}
+          {model.recommended && (
+            <span className="rounded-full bg-white/10 px-1.5 py-[1px] text-[9px] font-medium uppercase tracking-wider text-ink-200">
+              rec
+            </span>
+          )}
+          <span className={`rounded-full px-1.5 py-[1px] text-[9px] font-medium uppercase tracking-wider ${
+            model.backend === 'ollama' ? 'bg-orange-500/20 text-orange-300' : 'bg-emerald-500/20 text-emerald-300'
+          }`}>
+            {model.backend}
+          </span>
+        </div>
+        <div className="mt-0.5 text-[11px] text-ink-400">{model.size}</div>
+      </div>
+      {isActive && (
+        <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 text-emerald-400" fill="none" stroke="currentColor" strokeWidth="2">
+          <path d="M3 8.5l3 3 7-7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+    </button>
   )
 }
 

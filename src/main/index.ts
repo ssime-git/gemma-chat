@@ -12,6 +12,7 @@ import {
   listLocalModels,
   type MLXChatMessage
 } from './mlx'
+import { createBackends, type Backend } from './backends'
 import {
   TOOLS,
   chatSystemPrompt,
@@ -82,6 +83,10 @@ function send(channel: string, payload: unknown): void {
 }
 
 let mlxPython: string | null = null
+let currentBackend: Backend | null = null
+let currentModelBackend: 'mlx' | 'ollama' = 'mlx'
+
+const backends = createBackends()
 
 async function ensureMLXRunning(model: string): Promise<string> {
   let mlx = locateMLX()
@@ -125,10 +130,36 @@ async function ensureMLXRunning(model: string): Promise<string> {
   return pythonToUse
 }
 
+async function probeBackends(): Promise<{ ollama: boolean; mlx: boolean }> {
+  const [ollama, mlx] = await Promise.all([
+    backends.ollama.isAvailable().catch(() => false),
+    backends.mlx.isAvailable().catch(() => false)
+  ])
+  return { ollama, mlx }
+}
+
 async function handleSetup(model: string): Promise<void> {
   try {
     send('setup:status', { stage: 'checking', message: 'Checking system…' })
+
+    const modelInfo = AVAILABLE_MODELS.find((m) => m.name === model)
+    const backendType = modelInfo?.backend ?? 'mlx'
+
+    if (backendType === 'ollama') {
+      const ok = await backends.ollama.isAvailable()
+      if (!ok) {
+        throw new Error('Ollama is not running. Start it with: ollama serve')
+      }
+      currentBackend = backends.ollama
+      currentModelBackend = 'ollama'
+      send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
+      return
+    }
+
+    // MLX path — existing logic
     await ensureMLXRunning(model)
+    currentBackend = backends.mlx
+    currentModelBackend = 'mlx'
     send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
   } catch (e) {
     send('setup:status', {
@@ -156,6 +187,17 @@ async function handleChat(req: ChatRequest, channel: string): Promise<void> {
   chatAbortControllers.set(req.conversationId, abort)
 
   const emit = (chunk: StreamChunk): void => send(channel, chunk)
+
+  // Determine backend and base URL
+  const modelInfo = AVAILABLE_MODELS.find((m) => m.name === req.model)
+  const backendType = modelInfo?.backend ?? 'mlx'
+  const baseUrl = backendType === 'ollama' ? backends.ollama.baseUrl : backends.mlx.baseUrl
+
+  // For MLX models, ensure the server is running
+  if (backendType === 'mlx' && !currentBackend) {
+    await ensureMLXRunning(req.model)
+    currentBackend = backends.mlx
+  }
 
   try {
     const baseMessages: MLXChatMessage[] = []
@@ -253,7 +295,7 @@ async function handleChat(req: ChatRequest, channel: string): Promise<void> {
         }
       }
 
-      streamLoop: for await (const chunk of chatStream({
+      streamLoop: for await (const chunk of chatStream(baseUrl, {
         model: req.model,
         messages: baseMessages,
         signal: abort.signal
@@ -477,23 +519,40 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('model:switch', async (_e, model: string) => {
-    const label = AVAILABLE_MODELS.find((m) => m.name === model)?.label ?? model
+    const modelInfo = AVAILABLE_MODELS.find((m) => m.name === model)
+    const backendType = modelInfo?.backend ?? 'mlx'
+    const label = modelInfo?.label ?? model
+
     send('setup:status', {
       stage: 'downloading-model',
       message: `Switching to ${label}…`
     })
+
     try {
-      await stopServer()
-      if (!mlxPython) {
-        throw new Error('MLX Python path not available. Please restart the app.')
-      }
-      await startServer(mlxPython, model, (p) => {
-        send('setup:status', {
-          stage: 'downloading-model',
-          message: p.message,
-          progress: p.progress
+      if (backendType === 'ollama') {
+        const ok = await backends.ollama.isAvailable()
+        if (!ok) {
+          throw new Error('Ollama is not running. Start it with: ollama serve')
+        }
+        // Stop MLX server if it was running
+        await stopServer()
+        currentBackend = backends.ollama
+        currentModelBackend = 'ollama'
+      } else {
+        await stopServer()
+        if (!mlxPython) {
+          throw new Error('MLX Python path not available. Please restart the app.')
+        }
+        await startServer(mlxPython, model, (p) => {
+          send('setup:status', {
+            stage: 'downloading-model',
+            message: p.message,
+            progress: p.progress
+          })
         })
-      })
+        currentBackend = backends.mlx
+        currentModelBackend = 'mlx'
+      }
       send('setup:status', { stage: 'ready', message: 'Ready to chat.' })
     } catch (e) {
       send('setup:status', {
@@ -511,6 +570,17 @@ app.whenReady().then(async () => {
 
   ipcMain.handle('models:list-local', async () => {
     return listLocalModels()
+  })
+
+  ipcMain.handle('models:list-all', async () => {
+    const [ollamaModels, mlxModels] = await Promise.all([
+      backends.ollama.listModels().catch(() => [] as ModelInfo[]),
+      backends.mlx.listModels().catch(() => [] as ModelInfo[])
+    ])
+    return {
+      ollama: { available: ollamaModels.length > 0, models: ollamaModels },
+      mlx: { available: mlxModels.length > 0, models: mlxModels }
+    }
   })
 
   ipcMain.handle('chat:send', async (_e, req: ChatRequest) => {
